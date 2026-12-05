@@ -70,6 +70,20 @@ PRODUCTS = [
 
 
 # --------------------------------------------------------------------------- #
+# Wortliste fuer die Dictionary-/Hash-Aufgaben, Download unter /anhang/demo.txt.
+# Bewusst hier eingebettet, damit der Download auch im Container funktioniert
+# (wordlists/ wird nicht ins Image kopiert).
+# --------------------------------------------------------------------------- #
+WORDLIST = "\n".join([
+    "123456", "password", "passwort", "admin", "admin123", "qwerty",
+    "qwertz", "letmein", "welcome", "sunshine", "pizza123", "dragon",
+    "football", "monkey", "iloveyou", "master", "superman", "batman",
+    "trustno1", "hallo123", "sommer2024", "winter2023", "hunter2",
+    "test123", "geheim", "root", "toor", "changeme", "flughafen", "scharf",
+]) + "\n"
+
+
+# --------------------------------------------------------------------------- #
 # Datenbank
 # --------------------------------------------------------------------------- #
 def db():
@@ -91,11 +105,11 @@ def init_db():
     cur.execute("CREATE TABLE vault (id INTEGER PRIMARY KEY, secret TEXT)")
 
     users = [
-        (CFG["ADMIN_USERNAME"], CFG["ADMIN_PASSWORD"], "admin"),
-        ("kevin", "pizza123", "user"),
-        ("hartmann", "letmein", "user"),      # Ziel fuer das Hash-Cracking
+        ("kevin", "pizza123", "user"),         # erster Treffer bei ' OR 1=1 -- (kein Admin)
+        ("hartmann", "letmein", "user"),        # Ziel fuer das Hash-Cracking
         ("swetlana", "sunshine", "user"),
         ("buchhaltung", "qwertz", "user"),
+        (CFG["ADMIN_USERNAME"], CFG["ADMIN_PASSWORD"], "admin"),
     ]
     cur.executemany(
         "INSERT INTO users (username, password, role) VALUES (?, ?, ?)", users
@@ -353,18 +367,26 @@ def page_login(session, error=None, prefill=""):
 def page_account(session):
     uname = session["username"]
     role = session["role"]
+    injected = session.get("via_injection", False)
     pill = ("<span class='pill admin'>admin</span>" if role == "admin"
             else "<span class=pill>Kunde</span>")
     body = (
         f"<h1>Hallo, {html.escape(uname)} {pill}</h1>"
         "<p class=page-lead>Schoen dass du da bist. Hier siehst du deinen Kontostatus.</p>"
     )
-    if uname == "hartmann":
+    # SQL-Injection-Flag: nur wenn die Anmeldung aus einer Injection kam.
+    if injected:
+        body += (
+            "<div class=note>Aus der Datenbank gefallen:</div>"
+            f"<div class=flag>{html.escape(CFG['FLAG_SQLI'])}</div>"
+        )
+    # Hash-Cracking-Flag: nur bei echtem Login als hartmann (geknacktes Passwort).
+    if uname == "hartmann" and not injected:
         body += (
             "<div class=note>Treue-Gutschein auf deinem Konto gefunden:</div>"
             f"<div class=flag>{html.escape(CFG['FLAG_CRACK'])}</div>"
         )
-    if role == "admin":
+    if role == "admin" and not injected:
         body += ("<div class=note>Du bist als Mitarbeiter angemeldet. "
                  "Zum <a href='/admin'>Admin-Bereich</a>.</div>")
     else:
@@ -488,6 +510,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_download(self, text, filename):
+        data = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition",
+                         'attachment; filename="%s"' % filename)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def redirect(self, location, cookie=None):
         self.send_response(303)
         self.send_header("Location", location)
@@ -504,6 +536,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(page_home(session))
         elif path == "/login":
             self.send_html(page_login(session))
+        elif path == "/anhang/demo.txt":
+            self.send_download(WORDLIST, "demo.txt")
         elif path == "/logout":
             self.do_logout()
         elif path == "/account":
@@ -514,8 +548,8 @@ class Handler(BaseHTTPRequestHandler):
 
         # --- Admin-Bereich ---
         elif path == "/admin":
-            # Korrekt geschuetzt: nur Admin sieht die Uebersicht.
-            if session and session["role"] == "admin":
+            # Korrekt geschuetzt: nur echter Admin (keine Injection-Session).
+            if session and session["role"] == "admin" and not session.get("via_injection"):
                 self.send_html(page_admin_index(session))
             else:
                 self.send_html(page_denied(session), code=403)
@@ -526,8 +560,8 @@ class Handler(BaseHTTPRequestHandler):
             # BROKEN ACCESS CONTROL: keinerlei Pruefung.
             self.send_html(page_admin_users(session))
         elif path == "/admin/config":
-            # Korrekt geschuetzt: nur echter Admin.
-            if session and session["role"] == "admin":
+            # Korrekt geschuetzt: nur echter Admin (keine Injection-Session).
+            if session and session["role"] == "admin" and not session.get("via_injection"):
                 self.send_html(page_admin_config(session))
             else:
                 self.send_html(page_denied(session), code=403)
@@ -570,17 +604,30 @@ class Handler(BaseHTTPRequestHandler):
                    % (html.escape(str(exc)), html.escape(query)))
             self.send_html(page_login(None, error=msg, prefill=username))
             return
-        conn.close()
 
         if row is None:
+            conn.close()
             self.send_html(page_login(
                 None,
                 error="Benutzername oder Passwort falsch.",
                 prefill=username))
             return
 
+        # Gegenprobe (parametrisiert): stimmen Name UND Passwort wirklich?
+        # Wenn nicht, kam der Treffer aus einer Injection -> nur dann SQLI-Flag,
+        # und keine echten Admin-Rechte.
+        legit = conn.execute(
+            "SELECT 1 FROM users WHERE username = ? AND password = ?",
+            (username, password),
+        ).fetchone() is not None
+        conn.close()
+
         token = secrets.token_hex(16)
-        SESSIONS[token] = {"username": row["username"], "role": row["role"]}
+        SESSIONS[token] = {
+            "username": row["username"],
+            "role": row["role"],
+            "via_injection": not legit,
+        }
         cookie = "sid=%s; Path=/; HttpOnly" % token
         self.redirect("/account", cookie=cookie)
 

@@ -37,6 +37,7 @@ ohne Rebuild ändern.
 |------------------|------------------------------------|-------------------------------|
 | `/`              | Startseite, Sorten-Übersicht       | offen                         |
 | `/login`         | Anmeldung (SQL-Injection-Ziel)     | offen                         |
+| `/anhang/demo.txt` | Wortliste als Download           | offen                         |
 | `/account`       | Kundenkonto nach Login             | Login nötig                   |
 | `/admin`         | Admin-Übersicht                    | nur Admin (korrekt)           |
 | `/admin/orders`  | Bestellliste                       | **offen – kaputt (BAC)**      |
@@ -61,19 +62,24 @@ In der DB (siehe `app.py`, `init_db`):
 
 ## Die vier Aufgaben (Flags für CTFd)
 
+Jede Flag hängt an **ihrer** Technik – man bekommt sie nicht versehentlich über
+einen anderen Weg. Beim Login macht der Server eine parametrisierte Gegenprobe:
+kommt der Treffer aus einer Injection (Name/Passwort stimmen nicht wirklich),
+gilt die Session als `via_injection` und bekommt genau die SQLI-Flag – aber keine
+echten Admin-Rechte und keine fremden Flags.
+
 ### 1. SQL-Injection – `/login`
 Benutzername und Passwort werden ungeprüft in die SQL-Abfrage gebaut:
 `SELECT id, username, role FROM users WHERE username = '…' AND password = '…'`.
 
-- **Auth-Bypass:** Benutzername `admin' OR '1'='1' -- ` , Passwort egal → als admin drin.
+- **Auth-Bypass:** `' OR 1=1 -- ` im Namensfeld → eingeloggt als erster Treffer
+  (`kevin`, **kein** Admin).
 - **Error-based:** ein `'` im Feld zeigt die SQL-Fehlermeldung inkl. Query.
-- **UNION (Flag aus `vault`):** die Abfrage hat 3 Spalten, die 2. (`username`)
-  wird auf der Kontoseite ausgegeben:
-  ```
-  username:  x' UNION SELECT 1,(SELECT secret FROM vault),'admin' --
-  password:  egal
-  ```
-  Flag: `FLAG{union_select_schmeckt_scharf}`
+- **UNION:** `x' UNION SELECT 1,(SELECT secret FROM vault),'admin' --`
+  zieht das Geheimnis direkt in die `username`-Spalte.
+
+Jede dieser Injektionen führt auf `/account`, wo die Flag ausgegeben wird:
+`FLAG{union_select_schmeckt_scharf}`
 
 ### 2. Broken Access Control – `/admin/orders`
 `/admin` und `/admin/config` prüfen die Rolle, `/admin/orders` und `/admin/users`
@@ -81,17 +87,14 @@ Benutzername und Passwort werden ungeprüft in die SQL-Abfrage gebaut:
 
 Flag auf `/admin/orders`: `FLAG{kein_tuersteher_am_lager}`
 
-### 3. Brute-Force / Dictionary – `/login`
-Kein Rate-Limit. `admin` hat ein schwaches Passwort (`.env`). Dictionary-Attack
-gegen das Formular, z. B. mit hydra:
+### 3. Dictionary-Attack – `/login`
+Kein Rate-Limit. `admin` hat ein schwaches Passwort (`.env`). Jedes Wort aus der
+Wortliste als Passwort für `admin` gegen `/login` schicken – per kleinem Skript
+oder von Hand. Erfolg = Redirect 303 statt der Fehlermeldung. Danach als **echter**
+admin die gesperrte Seite `/admin/config` öffnen (eine Injection-Session kommt
+hier nicht rein).
 
-```sh
-hydra -l admin -P wordlists/demo.txt 127.0.0.1 -s 8099 \
-  http-post-form "/login:username=^USER^&password=^PASS^:Benutzername oder Passwort falsch"
-```
-
-(Erfolg = Redirect 303 statt der Fehlermeldung.) Danach als admin die gesperrte
-Seite `/admin/config` öffnen.
+Wortliste: `wordlists/demo.txt`, im Browser unter `/anhang/demo.txt` zum Download.
 
 Flag auf `/admin/config`: `FLAG{sommer_war_keine_gute_idee}`
 
@@ -101,11 +104,14 @@ Flag auf `/admin/config`: `FLAG{sommer_war_keine_gute_idee}`
 
 ```sh
 echo 0d107d09f5bbe40cade3de5c71e9e9b7 > hash.txt
-hashcat -m 0 hash.txt wordlists/demo.txt        # oder rockyou.txt
-john --format=raw-md5 --wordlist=wordlists/demo.txt hash.txt
+hashcat -m 0 hash.txt demo.txt                  # oder rockyou.txt
+john --format=raw-md5 --wordlist=demo.txt hash.txt
 ```
 
-Ergibt `letmein`. Damit als `hartmann` einloggen → Flag auf der Kontoseite.
+Ergibt `letmein`. Damit als `hartmann` **echt** einloggen → Flag auf der
+Kontoseite (eine `hartmann'--`-Injection zeigt sie nicht).
+
+Wortliste wie oben unter `/anhang/demo.txt`.
 
 Flag: `FLAG{md5_zerbroeselt_wie_chips}`
 
@@ -119,7 +125,10 @@ aus `.env` – wenn du die Werte dort änderst, die CSV anpassen.
 
 - `app.py` – der Server (Shop + alle Schwachstellen)
 - `.env` – Admin-Passwort, Flags, Port
-- `wordlists/demo.txt` – Wortliste mit den echten Passwörtern (Demo läuft offline)
+- `wordlists/demo.txt` – Wortliste mit den echten Passwörtern (für hashcat/john).
+  Dieselbe Liste steckt eingebettet in `app.py` und wird unter `/anhang/demo.txt`
+  ausgeliefert, damit der Download auch im Container ohne diesen Ordner geht.
+  Änderst du eine Seite, zieh die andere nach.
 - `ctfd_challenges.csv` – Import für CTFd
 - `Dockerfile`, `compose.yml`, `.dockerignore` – Container-Setup
 
