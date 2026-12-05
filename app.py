@@ -405,8 +405,6 @@ def page_admin_index(session):
         "<h1>Admin-Bereich</h1>"
         "<p class=page-lead>Interne Verwaltung. Nur fuer Mitarbeiter.</p>"
         "<div class=dash>"
-        "<a class=card href='/admin/orders'><h3>Bestellungen</h3>"
-        "<div class=sub>offene Lieferungen &amp; Gutscheine</div></a>"
         "<a class=card href='/admin/users'><h3>Benutzerliste</h3>"
         "<div class=sub>Kundenkonten</div></a>"
         "<a class=card href='/admin/config'><h3>Systemkonfiguration</h3>"
