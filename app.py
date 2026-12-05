@@ -386,9 +386,14 @@ def page_account(session):
             "<div class=note>Treue-Gutschein auf deinem Konto gefunden:</div>"
             f"<div class=flag>{html.escape(CFG['FLAG_CRACK'])}</div>"
         )
+    # Dictionary-/Brute-Flag: nur bei echtem Admin-Login (geratenes Passwort).
     if role == "admin" and not injected:
-        body += ("<div class=note>Du bist als Mitarbeiter angemeldet. "
-                 "Zum <a href='/admin'>Admin-Bereich</a>.</div>")
+        body += (
+            "<div class=note>Mitarbeiter-Zugang - interner Master-Gutschein:</div>"
+            f"<div class=flag>{html.escape(CFG['FLAG_BRUTE'])}</div>"
+            "<div class=note>Du bist als Mitarbeiter angemeldet. "
+            "Zum <a href='/admin'>Admin-Bereich</a>.</div>"
+        )
     else:
         body += ("<div class=note>Noch keine Bestellungen. "
                  "Probier mal den <a href='/#sortiment'>Wachmacher</a>.</div>")
